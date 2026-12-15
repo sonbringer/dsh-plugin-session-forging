@@ -14,7 +14,7 @@
 
 ## 火种与火种源
 
-灵感源于《变形金刚》系列作品中，火种源创造机械生命体，火种承载记忆和生命力的设定。权威组织们都在发布自己的会话理论，原生 DSH 提供的四种预设就是基于某种哲学体系下的4种不同用途的 agent。我想创造一个帮助用户便携管理多个体系的插件。
+灵感源于《变形金刚》系列作品中，火种源创造机械生命体，火种承载记忆和生命力的设定。权威组织们都在发布自己的会话理论，DSH 的原生预设也体现了它对不同用途的 Agent 如何工作的理解。我想创造一个帮助用户便携管理多个体系的插件。
 
 **火种**是会话模板，包含具体的角色指令、初始记忆、工具、Skills 和用量上限。**火种源**是多个火种的集合。比如，一个维护旧接口的团队可以共用「兼容性优先」火种源，设计会话记下保留旧行为的理由，测试会话带着旧客户端的验收用例开始工作。
 
@@ -40,7 +40,7 @@
 
 ## 安装
 
-0.3.0 是首个公开的先行原型机，已在 DSH `0.2.2-rc.5` 验收。使用桌面版时，退出 DSH，在终端运行以下命令，完成后重开 App。
+DSH `0.3.0-rc.2` 请使用 Session Forging `0.3.1` 或更高版本。升级前请先核对 [Latest 版本](https://github.com/sonbringer/dsh-plugin-session-forging/releases/latest)。使用桌面版时，退出 DSH，在终端运行以下命令，完成后重开 App。
 
 ```sh
 curl -fL 'https://github.com/sonbringer/dsh-plugin-session-forging/releases/latest/download/dsh-session-forging.tgz' -o dsh-session-forging.tgz

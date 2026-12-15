@@ -7,6 +7,7 @@ import { SessionBindings } from './bindings.js';
 import { contentRevision, isNativeExample, readOnlyExampleError } from './source.js';
 import { Records, ForgingError } from './records.js';
 import { capturePreset, definition, presetId, sparkPresetName, isForgingPreset } from './presets.js';
+import { agentTools, modelCatalog } from './host.js';
 import { validateResources } from './resources.js';
 import { ForgingContext, SOUL_CONTEXT } from './context.js';
 import { forkRequest, forkSession } from './forks.js';
@@ -25,6 +26,8 @@ export class SessionForging {
     this.sources = new SourceRegistry(join(directory, 'sources'));
     this.bindings = new SessionBindings(join(directory, 'bindings'), this.sources);
     this.plans = new Records(join(directory, 'creations'));
+    this.adaptations = new Records(join(directory, 'registry-v1'));
+    this.compositions = new WeakMap();
     this.states = new Records(join(directory, 'states'));
     this.forks = new Records(join(directory, 'forks'));
     this.quantity = new Quantity(this, directory);
@@ -99,6 +102,10 @@ export class SessionForging {
     // Preset audits wait for Loader activation; do not await them inside apply().
     this.ready = Promise.race([this.ctx.fiber.await(), this.closed]).then(async () => {
       if (this.closing) return;
+      // A 0.2 plan needs the host's own presets and skill providers on its
+      // first upgrade. They can still be activating when our fiber is ready.
+      if (this.ctx.tools.getAll && [...this.known.values()].some(plan => !plan.composition.registryVersion))
+        await Promise.race([this.ctx.loader.await(), this.closed]);
       for (const [id] of this.known) {
         if (this.closing) break;
         try {
@@ -130,7 +137,7 @@ export class SessionForging {
     const task = this.mountQueue.then(async () => {
       await this.validate(plan.binding.sessionId);
       const registry = this.runtime.agentPresets;
-      const remove = await registry.register({ ...definition(plan), id });
+      const remove = await registry.register({ ...definition(plan, await this.compositionFor(plan)), id });
       this.registrations.set(id, remove);
       try { return await operation(registry); }
       finally { try { await remove(); } finally { this.registrations.delete(id); } }
@@ -175,6 +182,22 @@ export class SessionForging {
     return handle.agent;
   }
 
+  // Preserve the original plan (and derived preset ID) across host upgrades.
+  // Rebind only once per old composition, keeping a separate immutable snapshot.
+  async compositionFor(plan) {
+    if (!this.ctx.tools?.getAll || plan.composition.registryVersion) return plan.composition;
+    if (this.compositions.has(plan)) return this.compositions.get(plan);
+    const key = contentRevision([plan.binding.sessionId, plan.composition]);
+    let current = await this.adaptations.get(key);
+    if (!current) {
+      const workspace = this.ctx.workspaceRegistry.get(plan.workspaceId);
+      current = await capturePreset(this.ctx, plan.binding.spark, workspace?.path, plan.composition);
+      await this.adaptations.put(key, current, { immutable: true });
+    }
+    this.compositions.set(plan, current);
+    return current;
+  }
+
   async validate(id, agent) {
     const plan = this.known.get(id);
     if (!plan) throw new ForgingError('NOT_FORGED', 'Session has no forging creation record.');
@@ -183,22 +206,24 @@ export class SessionForging {
     const binding = await this.bindings.get(id);
     if (binding.revision !== plan.binding.revision) throw new ForgingError('BINDING_CHANGED', 'Creation no longer matches its fixed binding.');
     await this.bindings.readSoul(id);
-    await validateResources(plan.composition.resources);
+    const composition = await this.compositionFor(plan);
+    await validateResources(composition.resources);
     if (agent) {
       if (!this.ownsSelection(plan, this.ctx.agentPresets.presetForSession(agent.session))) {
         throw new ForgingError('PRESET_CHANGED', 'Session no longer runs its fixed forging Preset.');
       }
-      const current = agent.ctx.tools.schemas(agent);
+      const current = await agentTools(this, agent);
       const additions = this.featureSchemas.get(agent) ?? new Map();
-      if (current.some(tool => !plan.composition.tools.some(expected => expected.name === tool.name) && !additions.has(tool.name))) {
+      if (current.some(tool => !composition.tools.some(expected => expected.name === tool.name) && !additions.has(tool.name))) {
         throw new ForgingError('TOOLS_CHANGED', 'Session exposes tools outside its fixed capability selection.');
       }
       for (const [name, revision] of additions) {
         const tool = current.find(t => t.name === name);
         if (!tool || contentRevision(tool) !== revision) throw new ForgingError('TOOLS_CHANGED', 'Session feature tool changed: ' + name);
       }
-      for (const expected of plan.composition.tools) {
+      for (const expected of composition.tools) {
         const actual = current.find(tool => tool.name === expected.name);
+        if (expected.conditional) continue;
         if (!actual || contentRevision(actual) !== (additions.get(expected.name) ?? contentRevision(expected))) throw new ForgingError('TOOLS_CHANGED', `Fixed tool is missing or changed: ${expected.name}`);
       }
     }
@@ -210,6 +235,11 @@ export class SessionForging {
     if (this.attachmentErrors.has(agent)) throw this.attachmentErrors.get(agent);
     if (this.attached.has(agent)) return;
     const plan = this.known.get(agent.id);
+    const composition = await this.compositionFor(plan);
+    if (this.attached.has(agent)) return;
+    const allow = composition?.registryVersion
+      ? composition.tools.map(tool => tool.name)
+      : plan.binding.spark.components.tools;
     const dispose = agent.ctx.effect(() => {
       const guard = agent.ctx.on('agent/pre-step', async (payload, next) => {
         if (payload.agent !== agent) return next();
@@ -222,7 +252,7 @@ export class SessionForging {
           return next();
         } catch (error) { this.ctx.logger.error(error); return { kind: 'reject' }; }
       });
-      const restriction = agent.ctx.tools.restrict({ allow: plan.binding.spark.components.tools });
+      const restriction = agent.ctx.tools.restrict({ allow });
       return () => {
         try { guard(); restriction(); }
         finally { this.attached.delete(agent); this.featureReady.delete(agent); }
@@ -366,7 +396,7 @@ export class SessionForging {
   }
 
   async firstTurnModel(workspace, composerSessionId, cog) {
-    const catalog = await this.ctx.sessionController.modelCatalog();
+    const catalog = await modelCatalog(this.ctx);
     const available = selection => {
       const route = catalog.groups.find(group => group.id === selection.provider)?.models.find(item => item.id === selection.model);
       return route && (!selection.reasoningEffort || route.reasoning?.efforts.some(item => item.id === selection.reasoningEffort));

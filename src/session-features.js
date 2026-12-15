@@ -1,3 +1,4 @@
+import { agentTools } from './host.js';
 import { contentRevision } from './source.js';
 
 export function nativeWebConfig(rows) {
@@ -30,7 +31,7 @@ export async function attachFeatures(forging, agent) {
   const needsSearch =
     names.includes('web_search') && Object.keys(overrides).some((key) => key.startsWith('search'));
   const needsFetch = names.includes('web_fetch') && overrides.fetchTimeoutMs !== undefined;
-  if (needsSearch || needsFetch) {
+  if (!agent.ctx.tools.getAll && (needsSearch || needsFetch)) {
     const native = await forging.ctx.loader.import('@deepseek-ai/dsh-tool-web');
     const config = { ...webDefaults(forging.known.get(agent.id).composition.rows), ...overrides };
     const fiber = agent.ctx.inject(['tools', 'web', 'systemPrompt'], (ctx) => {
@@ -82,7 +83,7 @@ export async function attachFeatures(forging, agent) {
       }));
       const release = forging.ctx.effect(() => dispose);
       agent.ctx.effect(() => release);
-      expected.set(spec.name, contentRevision(agent.ctx.tools.schemas(agent).find(tool => tool.name === spec.name)));
+      expected.set(spec.name, contentRevision((await agentTools(forging, agent)).find(tool => tool.name === spec.name)));
     }
   }
   forging.featureSchemas.set(agent, expected);

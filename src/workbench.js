@@ -1,6 +1,8 @@
+import { capabilityAliases } from './presets.js';
+import { modelCatalog, presetTools } from './host.js';
 import manifest from '../package.json' with { type: 'json' };
 import { readFile } from 'node:fs/promises';
-import { previewSource, isNativeExample, nativeExampleName, nativeExampleId, readOnlyExampleError } from './source.js';
+import { previewSource, isNativeExample, isNativeExampleId, nativeExampleName, nativeExampleId, readOnlyExampleError } from './source.js';
 import { ForgingError } from './records.js';
 import { webDefaults } from './session-features.js';
 
@@ -43,15 +45,18 @@ export async function catalog(forging, workspaceId) {
     throw new ForgingError('WORKSPACE_NOT_FOUND', 'Select an existing native Workspace.');
   const modes = {},
     sparks = [];
-  for (const preset of ['standard', 'ptc', 'minimal', 'cordis']) {
+  const nativeIds = new Set((await ctx.agentPresets.list()).map(({ id }) => id));
+  for (const preset of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
+    if (!nativeIds.has(preset)) continue;
     const rows = await nativeRows(ctx, preset),
       lease = await ctx.agentPresets.acquireScope(preset);
     try {
-      const tools = ctx.tools.schemas(lease.key),
+      const tools = await presetTools(ctx, lease.key, rows),
         skills = workspace ? await ctx.skills.list({ scope: lease.key, cwd: workspace.path }) : [];
       modes[preset] = {
         tools: tools.map(({ name, description }) => ({ name, description })),
         skills: skills.map(({ name, description }) => ({ name, description })),
+        aliases: ctx.tools.getAll ? capabilityAliases(skills) : {},
         skillsLoaded: Boolean(workspace),
         webDefaults: webDefaults(rows),
       };
@@ -82,7 +87,7 @@ export async function catalog(forging, workspaceId) {
     schemaVersion: 1,
     id: 'native',
     name: nativeExampleName,
-    description: '展示当前工作区可用的四种 DSH 原生模式。需要调整火种时，请先另存为新火种源。',
+    description: '展示当前工作区可用的 DSH 原生模式。需要调整火种时，请先另存为新火种源。',
     sparks,
   };
   native.id = nativeExampleId(native);
@@ -99,7 +104,7 @@ export async function catalog(forging, workspaceId) {
     const source = await forging.sources.get(reference);
     if (isNativeExample(source)) {
       // Keep user-added templates from earlier releases accessible under their pinned revision.
-      if (source.sparks.length > sparks.length)
+      if (!isNativeExampleId(source.id) && source.sparks.length > 4)
         sources.push({ source, revision: reference.revision, readOnly: true, displayName: '历史原生示例（含自定义火种）' });
       continue;
     }
@@ -109,7 +114,7 @@ export async function catalog(forging, workspaceId) {
       sources.push({ source, revision: reference.revision, builtin: false });
   }
   sources.push({ ...previewSource(JSON.stringify(native)), builtin: true, liveExample: true, readOnly: true });
-  const models = await ctx.sessionController.modelCatalog();
+  const models = await modelCatalog(ctx);
   let modelDefaults = null;
   try {
     modelDefaults = await ctx.llm.resolveCallConfig(models.default);

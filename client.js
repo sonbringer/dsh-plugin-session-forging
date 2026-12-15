@@ -294,7 +294,7 @@ window.__ModuleLoader__.load({
         h('h3', null, title), h(ReadOnly.Provider, {value:Boolean(source.readOnly)},
           h('fieldset', { className:'sf-config-fields', 'data-readonly':source.readOnly || undefined }, ...children)));
       const mode = draft.runtime?.preset ?? 'standard',
-        available = catalog.modes[mode],
+        available = catalog.modes[mode] ?? {tools:[], skills:[], skillsLoaded:true, webDefaults:{}},
         selectedModel = draft.cog;
       const route = catalog.models.groups.find((g) => g.id === selectedModel.provider);
       const model = route?.models.find((m) => m.id === selectedModel.model);
@@ -337,11 +337,17 @@ window.__ModuleLoader__.load({
         provenance(source.source.provenance));
       const capabilities = (kind) => {
         const items = available[kind],
-          chosen = draft.components[kind];
+          aliases = available.aliases?.[kind] ?? {},
+          selected = draft.components[kind],
+          mapped = selected.filter(name => Object.hasOwn(aliases, name)),
+          chosen = [...new Set(selected.map(name => Object.hasOwn(aliases, name) ? aliases[name] : name)
+            .filter(name => name !== null))];
         return h(
           'div',
           null,
           h('h4', null, kind === 'tools' ? '工具' : 'Skills'),
+          mapped.length > 0 && h('p', {className:'sf-meta'}, '已按当前 DSH 适配 ' +
+            mapped.map(name => name + ' → ' + (aliases[name] ?? '由工作区管理')).join('、')),
           kind === 'skills' && !available.skillsLoaded
             ? h('p', null, '选择工作区后读取 Skills。')
             : null,
@@ -375,6 +381,7 @@ window.__ModuleLoader__.load({
         );
       };
       const problems = [
+        !catalog.modes[mode] && '当前 DSH 缺少此火种需要的模式 ' + mode + '。',
         !workspace && '请选择工作区。',
         workspace && loadedWorkspace !== workspace && '请等候该工作区的配置加载完成。',
         conflict && '此火种的已保存版本已改变，请选择如何保留本地修改。',
@@ -1375,10 +1382,10 @@ window.__ModuleLoader__.load({
       }, [sessionId, target, actions]);
       return null;
     }
-    function NativeForgePage({renderFactorySlot, initialize}) {
+    function NativeForgePage({renderFactorySlot, initialize, openWorkspace}) {
       React.useEffect(initialize, [initialize]);
       return h('div', {className:'sf-native-conversation'},
-        renderFactorySlot('conversation.content', {variant:'main', phase:'hero', hero:true}, {slots:transientViews}));
+        renderFactorySlot('conversation.content', {variant:'main', phase:'hero', hero:true, onWorkspaceSelected:openWorkspace}, {slots:transientViews}));
     }
 
     function ForgeWorkspacePicker({renderFactorySlot, open, anchorRef, selectedId, onClose, onPick, leaveWorkspace}) {
@@ -1889,8 +1896,8 @@ window.__ModuleLoader__.load({
               cursor: pointer;
             }
             .sf-branch-action svg {
-              width: calc(17px + var(--dsh-content-font-delta, 0px));
-              height: calc(17px + var(--dsh-content-font-delta, 0px));
+              width: calc(16px + var(--dsh-content-font-delta, 0px));
+              height: calc(16px + var(--dsh-content-font-delta, 0px));
             }
             @media (hover: hover) {
               .sf-branch-action:hover:not(:disabled) {

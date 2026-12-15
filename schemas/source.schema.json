@@ -98,7 +98,7 @@
           "type": "object", "additionalProperties": false,
           "required": ["preset", "complete", "includeRuntimeContext", "execution"],
           "properties": {
-            "preset": { "enum": ["standard", "ptc", "minimal", "cordis"] },
+            "preset": { "enum": ["standard", "chat", "ptc", "minimal", "cordis"] },
             "complete": { "type": "boolean" },
             "includeRuntimeContext": { "type": "boolean" },
             "execution": { "enum": ["native", "ptc", "persistent-shell"] }

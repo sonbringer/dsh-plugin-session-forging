@@ -1,7 +1,7 @@
 import { contentRevision } from './source.js';
 import { ForgingError } from './records.js';
-import { presetId } from './presets.js';
 import { validateResources } from './resources.js';
+import { presetId } from './presets.js';
 
 export function forkSpark(parent, soul, model) {
   const spark = structuredClone(parent);
@@ -31,7 +31,8 @@ async function prepare(forging, request, id, inputRevision) {
   if (!await forging.view(request.sessionId)) throw new ForgingError('NOT_FORGED', 'Use native branching for ordinary Sessions.');
   const parent = forging.known.get(request.sessionId);
   if (!(await forging.states.get(request.sessionId))?.ready) throw new ForgingError('CREATION_INCOMPLETE', 'Source creation has not completed.');
-  await validateResources(parent.composition.resources);
+  const composition = await forging.compositionFor(parent);
+  await validateResources(composition.resources);
   const source = await forging.observe(request.sessionId);
   if (!source) throw new ForgingError('SESSION_MISSING', 'Fork source no longer exists.');
   try {
@@ -46,7 +47,7 @@ async function prepare(forging, request, id, inputRevision) {
     await forging.ctx.llm.resolveCallConfig(model);
     const workspace = forging.ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(request.sessionId));
     const intent = { inputRevision, source: parent.binding.source,
-      spark: forkSpark(parent.binding.spark, anchor.soul, model), composition: parent.composition, model,
+      spark: forkSpark(parent.binding.spark, anchor.soul, model), composition, model,
       workspaceId: workspace?.id ?? null, cwd: source.header.cwd,
       fork: { sessionId: request.sessionId, atSeq: request.atSeq, resetOutputCap: parent.binding.spark.energon.maxTokens !== null || parent.fork?.resetOutputCap === true, prefixRevision: contentRevision(prefix),
         persistedEventCount: Math.min(request.atSeq + 1, source.persistedEventCount ?? request.atSeq + 1),
@@ -124,7 +125,7 @@ export async function forkSession(forging, request, signal) {
         if (!source) throw new ForgingError('SESSION_MISSING', 'Fork source no longer exists.');
         try {
           if (contentRevision(source.events.slice(0, request.atSeq + 1)) !== plan.fork.prefixRevision) throw new ForgingError('SOURCE_CHANGED', 'Reserved source prefix is missing or changed.');
-          const { buildForkSeed } = await forging.ctx.loader.import('@deepseek-ai/dsh-session/fork');
+          const { buildForkSeed } = await forging.ctx.loader.import(forging.ctx.tools.getAll ? '@deepseek-ai/dsh-session' : '@deepseek-ai/dsh-session/fork');
           ({ agent } = await forging.runtime.agents.create({ sessionId: id, seed: buildForkSeed(source.events, request.atSeq),
             parentSource: { sessionId: request.sessionId, endSeq: plan.fork.persistedEventCount },
             inheritedEventCount: request.atSeq + 1, meta: { cwd: intent.cwd, isSeeded: true, agentPreset: presetId(plan) },
